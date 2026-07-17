@@ -1,0 +1,16 @@
+services:
+  telegram-pusher:
+    build:
+      context: .
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      - PORT=8080
+      - SQLITE_PATH=/data/queue.db
+      - POLL_INTERVAL=${POLL_INTERVAL:-2s}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:
