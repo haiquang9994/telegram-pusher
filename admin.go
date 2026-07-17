@@ -1,87 +1,246 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const adminStyle = `<style>
-body{font-family:system-ui,-apple-system,sans-serif;margin:2rem;color:#1a1a1a;background:#fff}
-h1{font-size:1.3rem} h2{font-size:1.05rem;margin-top:1.5rem}
-nav a{margin-right:1rem}
-table{border-collapse:collapse;width:100%;margin-top:1rem}
-th,td{border:1px solid #ddd;padding:6px 10px;text-align:left;font-size:0.9rem;vertical-align:top}
-th{background:#f5f5f5}
-pre{background:#f5f5f5;padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
-.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:0.8rem;color:#fff}
-.badge-PENDING{background:#b45309} .badge-PROCESSING{background:#2563eb} .badge-ERROR{background:#dc2626}
-</style>`
+const sessionCookieName = "admin_session"
+const sessionTTL = 12 * time.Hour
 
-const adminNav = `<nav><a href="/admin">Thống kê</a><a href="/admin/messages?status=PENDING">Đang đợi</a><a href="/admin/messages?status=ERROR">Lỗi</a></nav>`
+// adminStyle/adminScript carry a "?v=" cache-busting suffix derived from the
+// embedded static files' content hash (see static.go), so a CDN/browser cache
+// always fetches the latest CSS/JS after a rebuild.
+var adminStyle = fmt.Sprintf(`<link rel="stylesheet" href="/admin/static/admin.css?v=%s">`, staticVersion)
+var adminScript = fmt.Sprintf(`<script src="/admin/static/admin.js?v=%s" defer></script>`, staticVersion)
+
+const adminNav = `<nav><a href="/admin">Thống kê</a><a href="/admin/messages?status=PENDING">Đang đợi</a><a href="/admin/messages?status=ERROR">Lỗi</a><a href="/admin/logout">Đăng xuất</a></nav>`
+
+const iconEye = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>`
+const iconTrash = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`
 
 var statsTmpl = template.Must(template.New("stats").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><title>Telegram Pusher — Admin</title>` + adminStyle + `</head><body>` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Telegram Pusher — Admin</title>` + adminStyle + `</head><body><div class="wrap">` + adminNav + `
 <h1>Tình hình hàng đợi</h1>
-<table><tr><th>Trạng thái</th><th>Số lượng</th></tr>
-{{range .Rows}}<tr><td><span class="badge badge-{{.Status}}">{{.Status}}</span></td><td><a href="/admin/messages?status={{.Status}}">{{.Count}}</a></td></tr>{{end}}
-</table>
-</body></html>`))
+<div class="card"><div class="table-wrap"><table><tr><th>Trạng thái</th><th>Số lượng</th></tr>
+{{range .Rows}}<tr><td><span class="badge badge-{{.Status}}">{{.Status}}</span></td><td><a class="stat-link" href="/admin/messages?status={{.Status}}">{{.Count}} tin nhắn &rarr;</a></td></tr>{{end}}
+</table></div></div>
+</div></body></html>`))
 
 var messagesTmpl = template.Must(template.New("messages").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><title>{{.Status}} — Admin</title>` + adminStyle + `</head><body>` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Status}} — Admin</title>` + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
 <h1>Tin nhắn trạng thái <span class="badge badge-{{.Status}}">{{.Status}}</span></h1>
-<table><tr><th>ID</th><th>Chat ID</th><th>Số lỗi</th><th>Ghi chú</th><th>Lịch gửi</th><th>Cập nhật</th><th></th></tr>
-{{range .Rows}}<tr><td>{{.ID}}</td><td>{{.ChatID}}</td><td>{{.ErrorCount}}</td><td>{{.Note}}</td><td>{{.ScheduledAt}}</td><td>{{.UpdatedAt}}</td><td><a href="/admin/messages/{{.ID}}">chi tiết</a></td></tr>{{end}}
-</table>
-{{if not .Rows}}<p>Không có tin nhắn nào.</p>{{end}}
-<p>
+<div class="card">
+{{if .Rows}}<div class="table-wrap"><table><tr><th>ID</th><th>Chat ID</th><th>Số lỗi</th><th>Ghi chú</th><th>Lịch gửi</th><th>Cập nhật</th><th></th></tr>
+{{range .Rows}}<tr><td>{{.ID}}</td><td>{{.ChatID}}</td><td>{{.ErrorCount}}</td><td>{{.Note}}</td><td>{{.ScheduledAt}}</td><td>{{.UpdatedAt}}</td><td><div class="actions"><a class="icon-btn" href="/admin/messages/{{.ID}}" title="Xem chi tiết" aria-label="Xem chi tiết">` + iconEye + `</a><a href="javascript:void(0)" class="icon-btn icon-btn-delete js-delete" data-url="/admin/messages/{{.ID}}/delete" data-confirm="Xóa tin nhắn #{{.ID}}? Không thể hoàn tác." title="Xóa" aria-label="Xóa">` + iconTrash + `</a></div></td></tr>{{end}}
+</table></div>{{else}}<p class="empty">Không có tin nhắn nào.</p>{{end}}
+<div class="pager">
 {{if .HasPrev}}<a href="?status={{.Status}}&amp;limit={{.Limit}}&amp;offset={{.PrevOffset}}">&laquo; Trước</a>{{end}}
 {{if .HasMore}}<a href="?status={{.Status}}&amp;limit={{.Limit}}&amp;offset={{.NextOffset}}">Sau &raquo;</a>{{end}}
-</p>
-</body></html>`))
+</div>
+</div>
+</div></body></html>`))
+
+var loginTmpl = template.Must(template.New("login").Parse(
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Đăng nhập — Admin</title>` + adminStyle + `</head><body><div class="wrap narrow">
+<div class="card">
+<h1>Đăng nhập quản trị</h1>
+{{if .LoggedOut}}<p class="msg-info">Đã đăng xuất.</p>{{end}}
+{{if .Error}}<p class="msg-error">{{.Error}}</p>{{end}}
+<form method="post" action="/admin/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label>Username<input type="text" name="username" autofocus autocomplete="username"></label>
+<label>Password<input type="password" name="password" autocomplete="current-password"></label>
+<button type="submit">Đăng nhập</button>
+</form>
+</div>
+</div></body></html>`))
 
 var detailTmpl = template.Must(template.New("detail").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><title>Message #{{.ID}} — Admin</title>` + adminStyle + `</head><body>` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Message #{{.ID}} — Admin</title>` + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
 <h1>Tin nhắn #{{.ID}} <span class="badge badge-{{.Status}}">{{.Status}}</span></h1>
-<table>
-<tr><th>Bot token</th><td>{{.BotToken}}</td></tr>
-<tr><th>Chat ID</th><td>{{.ChatID}}</td></tr>
-<tr><th>Parse mode</th><td>{{.ParseMode}}</td></tr>
-<tr><th>Số lần lỗi</th><td>{{.ErrorCount}}</td></tr>
-<tr><th>Ghi chú</th><td>{{.Note}}</td></tr>
-<tr><th>Lịch gửi</th><td>{{.ScheduledAt}}</td></tr>
-<tr><th>Tạo lúc</th><td>{{.CreatedAt}}</td></tr>
-<tr><th>Cập nhật lúc</th><td>{{.UpdatedAt}}</td></tr>
-</table>
+<div class="card">
+<dl class="meta">
+<dt>Bot token</dt><dd>{{.BotToken}}</dd>
+<dt>Chat ID</dt><dd>{{.ChatID}}</dd>
+<dt>Parse mode</dt><dd>{{.ParseMode}}</dd>
+<dt>Số lần lỗi</dt><dd>{{.ErrorCount}}</dd>
+<dt>Ghi chú</dt><dd>{{.Note}}</dd>
+<dt>Lịch gửi</dt><dd>{{.ScheduledAt}}</dd>
+<dt>Tạo lúc</dt><dd>{{.CreatedAt}}</dd>
+<dt>Cập nhật lúc</dt><dd>{{.UpdatedAt}}</dd>
+</dl>
 <h2>Nội dung</h2><pre>{{.Message}}</pre>
 <h2>Phản hồi từ Telegram</h2><pre>{{.Responses}}</pre>
-<p><a href="/admin/messages?status={{.Status}}">&laquo; Quay lại danh sách</a></p>
-</body></html>`))
+<div class="actions actions-between">
+<a class="back" href="/admin/messages?status={{.Status}}">&laquo; Quay lại danh sách</a>
+<a href="javascript:void(0)" class="icon-btn icon-btn-delete js-delete" data-url="/admin/messages/{{.ID}}/delete" data-confirm="Xóa tin nhắn #{{.ID}}? Không thể hoàn tác." data-next="/admin/messages?status={{.Status}}" title="Xóa tin nhắn" aria-label="Xóa tin nhắn">` + iconTrash + `</a>
+</div>
+</div>
+</div></body></html>`))
 
-// requireAdmin protects a handler with HTTP Basic Auth checked against
-// ADMIN_PASSWORD. If the password is unset, the admin routes are disabled
-// entirely (404) so their existence isn't revealed.
+// sessionStore is a minimal in-memory session table. Sessions don't survive a
+// restart, which is fine for a small internal admin panel.
+type sessionStore struct {
+	mu sync.Mutex
+	m  map[string]time.Time
+}
+
+func newSessionStore() *sessionStore {
+	return &sessionStore{m: map[string]time.Time{}}
+}
+
+func (s *sessionStore) create() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	token := hex.EncodeToString(b)
+	s.mu.Lock()
+	s.m[token] = time.Now().Add(sessionTTL)
+	s.mu.Unlock()
+	return token
+}
+
+func (s *sessionStore) valid(token string) bool {
+	if token == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.m[token]
+	if !ok {
+		return false
+	}
+	if time.Now().After(exp) {
+		delete(s.m, token)
+		return false
+	}
+	return true
+}
+
+func (s *sessionStore) delete(token string) {
+	s.mu.Lock()
+	delete(s.m, token)
+	s.mu.Unlock()
+}
+
+// requireAdmin protects a handler with a session cookie set by /admin/login.
+// If ADMIN_PASSWORD is unset, the admin routes are disabled entirely (404)
+// so their existence isn't revealed.
 func (a *App) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.adminPassword == "" {
 			http.NotFound(w, r)
 			return
 		}
-		_, pass, ok := r.BasicAuth()
-		if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(a.adminPassword)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="telegram-pusher admin"`)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		cookie, err := r.Cookie(sessionCookieName)
+		if err != nil || !a.sessions.valid(cookie.Value) {
+			redirectToLogin(w, r)
 			return
 		}
 		next(w, r)
 	}
+}
+
+func redirectToLogin(w http.ResponseWriter, r *http.Request) {
+	next := sanitizeNext(r.URL.RequestURI())
+	target := "/admin/login"
+	if next != "" {
+		target += "?next=" + template.URLQueryEscaper(next)
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// sanitizeNext only allows redirecting back to a relative /admin path, to
+// avoid an open-redirect via the "next" parameter.
+func sanitizeNext(next string) string {
+	if strings.HasPrefix(next, "/admin") && !strings.HasPrefix(next, "//") {
+		return next
+	}
+	return ""
+}
+
+type loginPageData struct {
+	Next      string
+	Error     string
+	LoggedOut bool
+}
+
+func (a *App) handleAdminLoginForm(w http.ResponseWriter, r *http.Request) {
+	if a.adminPassword == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if cookie, err := r.Cookie(sessionCookieName); err == nil && a.sessions.valid(cookie.Value) {
+		http.Redirect(w, r, "/admin", http.StatusFound)
+		return
+	}
+	data := loginPageData{
+		Next:      sanitizeNext(r.URL.Query().Get("next")),
+		LoggedOut: r.URL.Query().Get("logged_out") == "1",
+	}
+	renderTemplate(w, loginTmpl, data)
+}
+
+func (a *App) handleAdminLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if a.adminPassword == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	next := sanitizeNext(r.FormValue("next"))
+	user := r.FormValue("username")
+	pass := r.FormValue("password")
+	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(a.adminUsername)) == 1
+	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(a.adminPassword)) == 1
+	if !userOK || !passOK {
+		renderTemplate(w, loginTmpl, loginPageData{Next: next, Error: "Sai username hoặc password."})
+		return
+	}
+
+	token := a.sessions.create()
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/admin",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(sessionTTL),
+	})
+	if next == "" {
+		next = "/admin"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (a *App) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+		a.sessions.delete(cookie.Value)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/admin",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, "/admin/login?logged_out=1", http.StatusFound)
 }
 
 func renderTemplate(w http.ResponseWriter, tmpl *template.Template, data interface{}) {
@@ -222,6 +381,24 @@ func (a *App) handleAdminMessageDetail(w http.ResponseWriter, r *http.Request) {
 		Responses:   prettyJSON(nullStr(row.Responses)),
 	}
 	renderTemplate(w, detailTmpl, data)
+}
+
+// handleAdminMessageDelete is called via fetch() from admin.js (see
+// static/admin.js), not a form submit, so it replies with a plain status
+// code instead of a redirect; the client decides what to do next.
+func (a *App) handleAdminMessageDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+
+	if err := a.store.Delete(r.Context(), id); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func maskToken(t string) string {

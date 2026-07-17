@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -14,7 +15,9 @@ import (
 type App struct {
 	store         *Store
 	wakeCh        chan struct{}
+	adminUsername string
 	adminPassword string
+	sessions      *sessionStore
 }
 
 func getEnv(key, def string) string {
@@ -47,18 +50,36 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	adminUsername := getEnv("ADMIN_USERNAME", "admin")
 	adminPassword := getEnv("ADMIN_PASSWORD", "")
 	if adminPassword == "" {
 		log.Println("ADMIN_PASSWORD not set; /admin routes are disabled")
 	}
 
-	app := &App{store: store, wakeCh: make(chan struct{}, 1), adminPassword: adminPassword}
+	app := &App{
+		store:         store,
+		wakeCh:        make(chan struct{}, 1),
+		adminUsername: adminUsername,
+		adminPassword: adminPassword,
+		sessions:      newSessionStore(),
+	}
+
+	staticSub, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		log.Fatalf("static fs: %v", err)
+	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", app.handleIndex)
+	mux.HandleFunc("GET /{$}", app.handleIndex)
+	mux.HandleFunc("POST /{$}", app.handleIndex)
+	mux.Handle("GET /admin/static/", http.StripPrefix("/admin/static/", cacheStaticAssets(http.FileServerFS(staticSub))))
 	mux.HandleFunc("GET /admin", app.requireAdmin(app.handleAdminStats))
 	mux.HandleFunc("GET /admin/messages", app.requireAdmin(app.handleAdminMessages))
 	mux.HandleFunc("GET /admin/messages/{id}", app.requireAdmin(app.handleAdminMessageDetail))
+	mux.HandleFunc("POST /admin/messages/{id}/delete", app.requireAdmin(app.handleAdminMessageDelete))
+	mux.HandleFunc("GET /admin/login", app.handleAdminLoginForm)
+	mux.HandleFunc("POST /admin/login", app.handleAdminLoginSubmit)
+	mux.HandleFunc("GET /admin/logout", app.handleAdminLogout)
 	srv := &http.Server{Addr: ":" + port, Handler: mux}
 
 	go func() {

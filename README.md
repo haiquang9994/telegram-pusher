@@ -29,6 +29,7 @@ Biến môi trường (xem `.env.dist`):
 | `PORT`          | `8080`             | Cổng HTTP lắng nghe                        |
 | `SQLITE_PATH`   | `./data/queue.db`  | Đường dẫn file SQLite lưu hàng đợi         |
 | `POLL_INTERVAL` | `2s`               | Chu kỳ worker kiểm tra tin nhắn đến hạn gửi |
+| `ADMIN_USERNAME`| `admin`            | Username cho các route `/admin/*` |
 | `ADMIN_PASSWORD`| *(rỗng)*           | Mật khẩu cho các route `/admin/*`. Để trống thì các route này bị vô hiệu hóa (trả về 404) |
 
 ## Chạy bằng Docker Compose
@@ -94,19 +95,18 @@ Mọi request hợp lệ đều trả về `{"status": true}` ngay lập tức �
 
 ## Admin panel
 
-Xem tình hình hàng đợi qua giao diện web, bảo vệ bằng HTTP Basic Auth (mật khẩu lấy từ `ADMIN_PASSWORD` trong `.env`, username tùy ý). Nếu `ADMIN_PASSWORD` không được set, toàn bộ route `/admin/*` trả về 404.
+Xem tình hình hàng đợi qua giao diện web, bảo vệ bằng form đăng nhập + session cookie (username/mật khẩu lấy từ `ADMIN_USERNAME`/`ADMIN_PASSWORD` trong `.env`). Nếu `ADMIN_PASSWORD` không được set, toàn bộ route `/admin/*` trả về 404.
 
+- `GET /admin/login` — form đăng nhập. `POST /admin/login` — xác thực và set cookie session (`admin_session`, HttpOnly, hết hạn sau 12 giờ).
 - `GET /admin` — tổng số tin nhắn theo từng trạng thái (`PENDING`, `PROCESSING`, `ERROR`).
 - `GET /admin/messages?status=PENDING|ERROR|PROCESSING` — danh sách tin nhắn theo trạng thái (hỗ trợ phân trang qua `limit`, `offset`).
 - `GET /admin/messages/{id}` — chi tiết một tin nhắn: nội dung đầy đủ, ghi chú, số lần lỗi, lịch gửi, và toàn bộ phản hồi từ Telegram API (để biết lý do gửi thất bại). `bot_token` được che bớt trên giao diện để tránh lộ khi chia sẻ màn hình.
+- `POST /admin/messages/{id}/delete` — xóa một tin nhắn khỏi hàng đợi. Gọi qua AJAX (`static/admin.js`, không phải form submit): trả về `204 No Content`. Có icon "Xóa" ở cả trang danh sách (xóa xong tự gỡ dòng khỏi bảng, không reload trang) và trang chi tiết (xóa xong điều hướng về danh sách), đều yêu cầu xác nhận trước khi xóa.
+- `GET /admin/logout` — nút "Đăng xuất" trên mọi trang admin: xóa session ở server và cookie ở trình duyệt, sau đó chuyển về trang đăng nhập.
 
-Ví dụ truy cập:
+Truy cập trực tiếp bằng trình duyệt tại `http://localhost:8080/admin` — sẽ tự chuyển tới trang đăng nhập nếu chưa có session hợp lệ.
 
-```bash
-curl -u admin:your-admin-password http://localhost:8080/admin
-```
-
-> Basic Auth gửi mật khẩu ở mỗi request, chỉ an toàn khi chạy sau HTTPS (ví dụ qua reverse proxy). Không nên mở `/admin` ra internet mà không có TLS.
+> Session cookie không đặt cờ `Secure` để vẫn dùng được khi chạy sau reverse proxy chưa cấu hình TLS ở tầng app. Không nên mở `/admin` ra internet mà không có HTTPS (ví dụ qua reverse proxy), vì mật khẩu được gửi ở form login dưới dạng plain text nếu không có TLS.
 
 ## Lưu ý khi build Docker trên máy cấu hình yếu
 
@@ -130,6 +130,7 @@ Nếu build bị kill do hết bộ nhớ, hãy bỏ comment 2 dòng này trư�
 - `worker.go` — vòng lặp xử lý hàng đợi: lấy tin đến hạn, gọi Telegram API, xử lý lỗi/retry.
 - `telegram.go` — helper gọi HTTP tới Telegram API và xử lý escape HTML cho `parse_mode=HTML`.
 - `admin.go` — các route `/admin/*` (xác thực, thống kê, danh sách, chi tiết).
+- `static.go` + `static/` (`admin.css`, `admin.js`) — CSS/JS của giao diện admin, nhúng vào binary bằng Go `embed` (không cần copy thêm file khi build Docker), phục vụ qua `GET /admin/static/*`. URL của các file này tự gắn `?v=<hash nội dung>` và trả `Cache-Control: public, max-age=31536000, immutable`, để cache dài hạn ở CDN/reverse proxy (Cloudflare Tunnel...) không bao giờ phục vụ nhầm bản cũ sau khi rebuild — hash tự đổi theo nội dung file, không cần tự tay chèn version.
 
 ## Cơ chế xử lý lỗi khi gửi
 

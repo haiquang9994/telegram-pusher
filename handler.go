@@ -19,9 +19,10 @@ type msgIn struct {
 	Time      json.RawMessage `json:"time"`
 }
 
-// handleIndex mirrors public/index.php exactly: GET returns the service name,
-// any other method is treated as a message submission (single object, or
-// {"messages": [...]}).
+// handleIndex handles the exact "/" path: GET returns the service name, POST
+// is treated as a message submission (single object, or {"messages": [...]}).
+// Only these two methods are routed here (see main.go); anything else, or any
+// other path, gets the mux's default 404/405.
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, map[string]string{"name": "Telegram Pusher"})
