@@ -81,6 +81,19 @@ func (s *Store) Insert(ctx context.Context, botToken, chatID, message string, pa
 	return res.LastInsertId()
 }
 
+const queueColumns = `id, bot_token, chat_id, message, parse_mode, status, note, time, error_count, responses, created_at, updated_at`
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...interface{}) error
+}
+
+func scanQueueRow(sc rowScanner) (QueueRow, error) {
+	var q QueueRow
+	err := sc.Scan(&q.ID, &q.BotToken, &q.ChatID, &q.Message, &q.ParseMode, &q.Status, &q.Note, &q.Time, &q.ErrorCount, &q.Responses, &q.CreatedAt, &q.UpdatedAt)
+	return q, err
+}
+
 // ClaimNextDue atomically picks the oldest PENDING row whose scheduled time has
 // arrived (or has none) and marks it PROCESSING, returning nil if none is due.
 func (s *Store) ClaimNextDue(ctx context.Context, now int64) (*QueueRow, error) {
@@ -93,11 +106,64 @@ func (s *Store) ClaimNextDue(ctx context.Context, now int64) (*QueueRow, error) 
 			ORDER BY time ASC, id ASC
 			LIMIT 1
 		)
-		RETURNING id, bot_token, chat_id, message, parse_mode, status, note, time, error_count, responses, created_at, updated_at
+		RETURNING `+queueColumns+`
 	`, now, now)
 
-	var q QueueRow
-	err := row.Scan(&q.ID, &q.BotToken, &q.ChatID, &q.Message, &q.ParseMode, &q.Status, &q.Note, &q.Time, &q.ErrorCount, &q.Responses, &q.CreatedAt, &q.UpdatedAt)
+	q, err := scanQueueRow(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &q, nil
+}
+
+// CountByStatus returns the number of queue rows grouped by status.
+func (s *Store) CountByStatus(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM queue GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, err
+		}
+		out[status] = count
+	}
+	return out, rows.Err()
+}
+
+// ListByStatus returns queue rows with the given status, most recently updated first.
+func (s *Store) ListByStatus(ctx context.Context, status string, limit, offset int) ([]QueueRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+queueColumns+` FROM queue WHERE status = ? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+		status, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []QueueRow
+	for rows.Next() {
+		q, err := scanQueueRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+// GetByID returns a single queue row, or nil if it doesn't exist.
+func (s *Store) GetByID(ctx context.Context, id int64) (*QueueRow, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+queueColumns+` FROM queue WHERE id = ?`, id)
+	q, err := scanQueueRow(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

@@ -12,8 +12,9 @@ import (
 )
 
 type App struct {
-	store  *Store
-	wakeCh chan struct{}
+	store         *Store
+	wakeCh        chan struct{}
+	adminPassword string
 }
 
 func getEnv(key, def string) string {
@@ -46,10 +47,18 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
-	app := &App{store: store, wakeCh: make(chan struct{}, 1)}
+	adminPassword := getEnv("ADMIN_PASSWORD", "")
+	if adminPassword == "" {
+		log.Println("ADMIN_PASSWORD not set; /admin routes are disabled")
+	}
+
+	app := &App{store: store, wakeCh: make(chan struct{}, 1), adminPassword: adminPassword}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", app.handleIndex)
+	mux.HandleFunc("GET /admin", app.requireAdmin(app.handleAdminStats))
+	mux.HandleFunc("GET /admin/messages", app.requireAdmin(app.handleAdminMessages))
+	mux.HandleFunc("GET /admin/messages/{id}", app.requireAdmin(app.handleAdminMessageDetail))
 	srv := &http.Server{Addr: ":" + port, Handler: mux}
 
 	go func() {

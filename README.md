@@ -29,6 +29,7 @@ Biến môi trường (xem `.env.dist`):
 | `PORT`          | `8080`             | Cổng HTTP lắng nghe                        |
 | `SQLITE_PATH`   | `./data/queue.db`  | Đường dẫn file SQLite lưu hàng đợi         |
 | `POLL_INTERVAL` | `2s`               | Chu kỳ worker kiểm tra tin nhắn đến hạn gửi |
+| `ADMIN_PASSWORD`| *(rỗng)*           | Mật khẩu cho các route `/admin/*`. Để trống thì các route này bị vô hiệu hóa (trả về 404) |
 
 ## Chạy bằng Docker Compose
 
@@ -91,6 +92,22 @@ Trường:
 
 Mọi request hợp lệ đều trả về `{"status": true}` ngay lập tức — việc gửi tin diễn ra bất đồng bộ ở background worker.
 
+## Admin panel
+
+Xem tình hình hàng đợi qua giao diện web, bảo vệ bằng HTTP Basic Auth (mật khẩu lấy từ `ADMIN_PASSWORD` trong `.env`, username tùy ý). Nếu `ADMIN_PASSWORD` không được set, toàn bộ route `/admin/*` trả về 404.
+
+- `GET /admin` — tổng số tin nhắn theo từng trạng thái (`PENDING`, `PROCESSING`, `ERROR`).
+- `GET /admin/messages?status=PENDING|ERROR|PROCESSING` — danh sách tin nhắn theo trạng thái (hỗ trợ phân trang qua `limit`, `offset`).
+- `GET /admin/messages/{id}` — chi tiết một tin nhắn: nội dung đầy đủ, ghi chú, số lần lỗi, lịch gửi, và toàn bộ phản hồi từ Telegram API (để biết lý do gửi thất bại). `bot_token` được che bớt trên giao diện để tránh lộ khi chia sẻ màn hình.
+
+Ví dụ truy cập:
+
+```bash
+curl -u admin:your-admin-password http://localhost:8080/admin
+```
+
+> Basic Auth gửi mật khẩu ở mỗi request, chỉ an toàn khi chạy sau HTTPS (ví dụ qua reverse proxy). Không nên mở `/admin` ra internet mà không có TLS.
+
 ## Lưu ý khi build Docker trên máy cấu hình yếu
 
 `modernc.org/sqlite` transpile C sang Go thành một file rất lớn, build với parallelism mặc định có thể ngốn nhiều RAM và bị OOM-kill trên VPS/server cấu hình thấp. Trong `Dockerfile` có 2 dòng đang bị comment:
@@ -112,6 +129,7 @@ Nếu build bị kill do hết bộ nhớ, hãy bỏ comment 2 dòng này trư�
 - `store.go` — lớp truy cập SQLite (schema, insert, claim, update trạng thái).
 - `worker.go` — vòng lặp xử lý hàng đợi: lấy tin đến hạn, gọi Telegram API, xử lý lỗi/retry.
 - `telegram.go` — helper gọi HTTP tới Telegram API và xử lý escape HTML cho `parse_mode=HTML`.
+- `admin.go` — các route `/admin/*` (xác thực, thống kê, danh sách, chi tiết).
 
 ## Cơ chế xử lý lỗi khi gửi
 

@@ -8,6 +8,7 @@ services:
       - PORT=8080
       - SQLITE_PATH=/data/queue.db
       - POLL_INTERVAL=${POLL_INTERVAL:-2s}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
     volumes:
       - data:/data
     restart: unless-stopped
