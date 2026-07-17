@@ -110,17 +110,19 @@ Truy cập trực tiếp bằng trình duyệt tại `http://localhost:8080/admi
 
 ## Lưu ý khi build Docker trên máy cấu hình yếu
 
-`modernc.org/sqlite` transpile C sang Go thành một file rất lớn, build với parallelism mặc định có thể ngốn nhiều RAM và bị OOM-kill trên VPS/server cấu hình thấp. Trong `Dockerfile` có 2 dòng đang bị comment:
+`modernc.org/sqlite` transpile C sang Go thành một file rất lớn, build với parallelism mặc định có thể ngốn nhiều RAM và bị OOM-kill trên VPS/server cấu hình thấp.
 
-```dockerfile
-# ENV GOFLAGS=-p=1
-# ENV GOGC=50
+Bật chế độ build tiết kiệm RAM bằng biến `LOW_MEM_BUILD` trong `.env` (không cần sửa Dockerfile):
+
+```bash
+# .env
+LOW_MEM_BUILD=true
+```
+```bash
+docker compose up -d --build
 ```
 
-Nếu build bị kill do hết bộ nhớ, hãy bỏ comment 2 dòng này trước khi build:
-
-- `GOFLAGS=-p=1`: build từng package một (chậm hơn nhưng giảm mạnh RAM đỉnh).
-- `GOGC=50`: cho GC của compiler chạy tích cực hơn để giảm thêm RAM đỉnh.
+Khi bật, build sẽ set `GOFLAGS=-p=1` (build từng package một, chậm hơn nhưng giảm mạnh RAM đỉnh) và `GOGC=50` (GC của compiler chạy tích cực hơn để giảm thêm RAM đỉnh). Biến này chỉ có tác dụng lúc build (`docker compose build`/`up --build`), không ảnh hưởng lúc container chạy — và chỉ được đọc khi build qua `docker compose` (không áp dụng nếu gọi `docker build` trực tiếp mà không truyền `--build-arg LOW_MEM_BUILD=true`).
 
 ## Kiến trúc
 

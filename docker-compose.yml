@@ -2,6 +2,8 @@ services:
   app:
     build:
       context: .
+      args:
+        LOW_MEM_BUILD: ${LOW_MEM_BUILD:-false}
     ports:
       - "${PORT:-8080}:8080"
     environment:
