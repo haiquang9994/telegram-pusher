@@ -1,5 +1,5 @@
 services:
-  telegram-pusher:
+  app:
     build:
       context: .
     ports:
