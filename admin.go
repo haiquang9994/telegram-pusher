@@ -24,6 +24,7 @@ const sessionTTL = 12 * time.Hour
 // always fetches the latest CSS/JS after a rebuild.
 var adminStyle = fmt.Sprintf(`<link rel="stylesheet" href="/admin/static/admin.css?v=%s">`, staticVersion)
 var adminScript = fmt.Sprintf(`<script src="/admin/static/admin.js?v=%s" defer></script>`, staticVersion)
+var adminFavicon = fmt.Sprintf(`<link rel="icon" type="image/svg+xml" href="/admin/static/favicon.svg?v=%s">`, staticVersion)
 
 const adminNav = `<nav><a href="/admin">Thống kê</a><a href="/admin/messages?status=PENDING">Đang đợi</a><a href="/admin/messages?status=ERROR">Lỗi</a><a href="/admin/logout">Đăng xuất</a></nav>`
 
@@ -31,7 +32,7 @@ const iconEye = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" str
 const iconTrash = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`
 
 var statsTmpl = template.Must(template.New("stats").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Telegram Pusher — Admin</title>` + adminStyle + `</head><body><div class="wrap">` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Telegram Pusher — Admin</title>` + adminFavicon + adminStyle + `</head><body><div class="wrap">` + adminNav + `
 <h1>Tình hình hàng đợi</h1>
 <div class="card"><div class="table-wrap"><table><tr><th>Trạng thái</th><th>Số lượng</th></tr>
 {{range .Rows}}<tr><td><span class="badge badge-{{.Status}}">{{.Status}}</span></td><td><a class="stat-link" href="/admin/messages?status={{.Status}}">{{.Count}} tin nhắn &rarr;</a></td></tr>{{end}}
@@ -39,7 +40,7 @@ var statsTmpl = template.Must(template.New("stats").Parse(
 </div></body></html>`))
 
 var messagesTmpl = template.Must(template.New("messages").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Status}} — Admin</title>` + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Status}} — Admin</title>` + adminFavicon + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
 <div class="list-header">
 <h1>Tin nhắn trạng thái <span class="badge badge-{{.Status}}">{{.Status}}</span></h1>
 {{if and (eq .Status "ERROR") .Rows}}<a href="javascript:void(0)" class="btn-delete-all js-delete" data-url="/admin/messages/delete-all?status={{.Status}}" data-confirm="Xóa TẤT CẢ tin nhắn lỗi? Không thể hoàn tác." data-next="/admin/messages?status={{.Status}}" title="Xóa tất cả">` + iconTrash + ` Xóa tất cả</a>{{end}}
@@ -56,7 +57,7 @@ var messagesTmpl = template.Must(template.New("messages").Parse(
 </div></body></html>`))
 
 var loginTmpl = template.Must(template.New("login").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Đăng nhập — Admin</title>` + adminStyle + `</head><body><div class="wrap narrow">
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Đăng nhập — Admin</title>` + adminFavicon + adminStyle + `</head><body><div class="wrap narrow">
 <div class="card">
 <h1>Đăng nhập quản trị</h1>
 {{if .LoggedOut}}<p class="msg-info">Đã đăng xuất.</p>{{end}}
@@ -71,7 +72,7 @@ var loginTmpl = template.Must(template.New("login").Parse(
 </div></body></html>`))
 
 var detailTmpl = template.Must(template.New("detail").Parse(
-	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Message #{{.ID}} — Admin</title>` + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
+	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Message #{{.ID}} — Admin</title>` + adminFavicon + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
 <h1>Tin nhắn #{{.ID}} <span class="badge badge-{{.Status}}">{{.Status}}</span></h1>
 <div class="card">
 <dl class="meta">
