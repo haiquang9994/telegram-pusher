@@ -3,19 +3,25 @@ package main
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
-// Get performs a GET request with the given timeout and returns the raw response body.
-func httpGet(url string, timeout time.Duration) ([]byte, error) {
+// postForm performs a POST request with an application/x-www-form-urlencoded
+// body and returns the response status code and raw body. Using POST instead
+// of encoding params into the URL avoids URL-length limits that GET requests
+// can hit on long messages (Telegram's edge then returns a non-JSON error
+// page, e.g. "414 URI Too Long", instead of a normal API response).
+func postForm(apiURL string, form url.Values, timeout time.Duration) (int, []byte, error) {
 	client := &http.Client{Timeout: timeout}
-	resp, err := client.Get(url)
+	resp, err := client.PostForm(apiURL, form)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
 }
 
 // PrepareHTMLLines is a Go port of the PHP prepare_html_lines()/prepare_html_line()

@@ -69,15 +69,19 @@ func (a *App) processTrigger(ctx context.Context) bool {
 	if row.ParseMode.Valid && row.ParseMode.String != "" {
 		values.Set("parse_mode", row.ParseMode.String)
 	}
-	apiURL := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage?%s", row.BotToken, values.Encode())
+	apiURL := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", row.BotToken)
 
 	log.Println("Sending...")
-	respBody, sendErr := httpGet(apiURL, 5*time.Second)
+	statusCode, respBody, sendErr := postForm(apiURL, values, 5*time.Second)
 
 	var body map[string]interface{}
 	ok := false
-	if sendErr == nil {
-		_ = json.Unmarshal(respBody, &body)
+	switch {
+	case sendErr != nil:
+		log.Printf("row %d: send request failed: %v", row.ID, sendErr)
+	case json.Unmarshal(respBody, &body) != nil:
+		log.Printf("row %d: non-JSON response (status %d): %s", row.ID, statusCode, truncate(respBody, 300))
+	default:
 		if v, exists := body["ok"]; exists {
 			if b, isBool := v.(bool); isBool && b {
 				ok = true
@@ -149,6 +153,13 @@ func (a *App) processTrigger(ctx context.Context) bool {
 
 	a.wake()
 	return true
+}
+
+func truncate(b []byte, n int) string {
+	if len(b) <= n {
+		return string(b)
+	}
+	return string(b[:n]) + "..."
 }
 
 // appendResponse decodes the row's existing responses JSON array (if any),
