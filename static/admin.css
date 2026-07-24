@@ -60,3 +60,8 @@ button:hover{opacity:.9}
 .icon-btn[aria-disabled="true"]{pointer-events:none;opacity:.5}
 .stat-link{display:inline-block;padding:.4rem .75rem;border-radius:6px;font-weight:600}
 .stat-link:hover{background:var(--nav-hover);text-decoration:none}
+.list-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.list-header h1{margin-bottom:0}
+.btn-delete-all{display:inline-flex;align-items:center;gap:.4rem;padding:.45rem .9rem;border-radius:6px;border:1px solid var(--error);color:var(--error);font-size:.85rem;font-weight:600;text-decoration:none;margin-bottom:1.1rem}
+.btn-delete-all:hover{background:var(--error-bg);text-decoration:none}
+.btn-delete-all[aria-disabled="true"]{pointer-events:none;opacity:.5}

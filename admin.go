@@ -40,7 +40,10 @@ var statsTmpl = template.Must(template.New("stats").Parse(
 
 var messagesTmpl = template.Must(template.New("messages").Parse(
 	`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Status}} — Admin</title>` + adminStyle + adminScript + `</head><body><div class="wrap">` + adminNav + `
+<div class="list-header">
 <h1>Tin nhắn trạng thái <span class="badge badge-{{.Status}}">{{.Status}}</span></h1>
+{{if and (eq .Status "ERROR") .Rows}}<a href="javascript:void(0)" class="btn-delete-all js-delete" data-url="/admin/messages/delete-all?status={{.Status}}" data-confirm="Xóa TẤT CẢ tin nhắn lỗi? Không thể hoàn tác." data-next="/admin/messages?status={{.Status}}" title="Xóa tất cả">` + iconTrash + ` Xóa tất cả</a>{{end}}
+</div>
 <div class="card">
 {{if .Rows}}<div class="table-wrap"><table><tr><th>ID</th><th>Chat ID</th><th>Số lỗi</th><th>Ghi chú</th><th>Lịch gửi</th><th>Cập nhật</th><th></th></tr>
 {{range .Rows}}<tr><td>{{.ID}}</td><td>{{.ChatID}}</td><td>{{.ErrorCount}}</td><td>{{.Note}}</td><td>{{.ScheduledAt}}</td><td>{{.UpdatedAt}}</td><td><div class="actions"><a class="icon-btn" href="/admin/messages/{{.ID}}" title="Xem chi tiết" aria-label="Xem chi tiết">` + iconEye + `</a><a href="javascript:void(0)" class="icon-btn icon-btn-delete js-delete" data-url="/admin/messages/{{.ID}}/delete" data-confirm="Xóa tin nhắn #{{.ID}}? Không thể hoàn tác." title="Xóa" aria-label="Xóa">` + iconTrash + `</a></div></td></tr>{{end}}
@@ -394,6 +397,25 @@ func (a *App) handleAdminMessageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := a.store.Delete(r.Context(), id); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleAdminMessagesDeleteAll bulk-deletes every row in a given status. It's
+// restricted to ERROR on purpose — this button lives on the error list to
+// clear out dead messages in one click, not as a general-purpose bulk-delete
+// for any status (e.g. wiping the whole PENDING queue by mistake).
+func (a *App) handleAdminMessagesDeleteAll(w http.ResponseWriter, r *http.Request) {
+	status := r.URL.Query().Get("status")
+	if status != "ERROR" {
+		http.Error(w, "bulk delete only supported for ERROR", http.StatusBadRequest)
+		return
+	}
+
+	if err := a.store.DeleteByStatus(r.Context(), status); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

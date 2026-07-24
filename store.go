@@ -178,6 +178,11 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 	return err
 }
 
+func (s *Store) DeleteByStatus(ctx context.Context, status string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM queue WHERE status = ?`, status)
+	return err
+}
+
 // MarkErrorWithResponses sets status=ERROR and stores the response history,
 // leaving note untouched (used for the triggering row on Unauthorized/chat-not-found).
 func (s *Store) MarkErrorWithResponses(ctx context.Context, id int64, responsesJSON string) error {

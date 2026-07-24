@@ -77,6 +77,7 @@ func main() {
 	mux.HandleFunc("GET /admin/messages", app.requireAdmin(app.handleAdminMessages))
 	mux.HandleFunc("GET /admin/messages/{id}", app.requireAdmin(app.handleAdminMessageDetail))
 	mux.HandleFunc("POST /admin/messages/{id}/delete", app.requireAdmin(app.handleAdminMessageDelete))
+	mux.HandleFunc("POST /admin/messages/delete-all", app.requireAdmin(app.handleAdminMessagesDeleteAll))
 	mux.HandleFunc("GET /admin/login", app.handleAdminLoginForm)
 	mux.HandleFunc("POST /admin/login", app.handleAdminLoginSubmit)
 	mux.HandleFunc("GET /admin/logout", app.handleAdminLogout)
