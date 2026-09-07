@@ -79,8 +79,17 @@ func (a *App) processTrigger(ctx context.Context) bool {
 	switch {
 	case sendErr != nil:
 		log.Printf("row %d: send request failed: %v", row.ID, sendErr)
+		body = map[string]interface{}{
+			"ok":          false,
+			"description": fmt.Sprintf("request failed: %v", sendErr),
+		}
 	case json.Unmarshal(respBody, &body) != nil:
 		log.Printf("row %d: non-JSON response (status %d): %s", row.ID, statusCode, truncate(respBody, 300))
+		body = map[string]interface{}{
+			"ok":          false,
+			"http_status": statusCode,
+			"description": fmt.Sprintf("non-JSON response (status %d): %s", statusCode, truncate(respBody, 300)),
+		}
 	default:
 		if v, exists := body["ok"]; exists {
 			if b, isBool := v.(bool); isBool && b {
